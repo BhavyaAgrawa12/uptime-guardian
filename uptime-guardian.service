@@ -1,0 +1,17 @@
+[Unit]
+Description=Uptime Guardian
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=uptimeguardian
+StateDirectory=uptime-guardian
+WorkingDirectory=/var/lib/uptime-guardian
+EnvironmentFile=/etc/uptime-guardian.env
+ExecStart=/usr/bin/node /opt/uptime-guardian/index.js
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
