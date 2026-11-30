@@ -1,61 +1,224 @@
 # Uptime Guardian
 
-Self-hosted Telegram bot for website uptime checks and status-change alerts. Runs on Ubuntu with Node.js 22 and stores history locally in SQLite.
+A self-hosted Telegram bot that checks websites every 10 minutes and sends an alert when a website goes down or recovers. The bot runs on an Ubuntu VPS, so you can turn off your laptop after setup.
 
-## From GitHub template to a live bot
+## Setup map
 
 ```mermaid
 flowchart TD
-    A[Use this template on GitHub] --> B[Create an Ubuntu VPS and add your SSH public key]
-    B --> C[SSH into the VPS and install Node.js 22 and Git]
-    C --> D[Clone your repo and install dependencies]
-    E[Create a Telegram bot with BotFather] --> F[Get bot token and private chat ID]
-    D --> G[Configure the service on the VPS]
-    F --> G
-    G --> H[Start systemd service and enable at boot]
-    H --> I[Send /start, /add and /check in Telegram]
-    I --> J[VPS checks websites every 10 minutes]
-    J --> K[Telegram alert when status changes]
+    A["Windows: create SSH key"] --> B["Oracle: create network and Ubuntu VPS"]
+    B --> C["Windows: SSH into VPS"]
+    D["GitHub: create your copy from template"] --> E["VPS: install Node.js and clone your copy"]
+    C --> E
+    F["Telegram: create bot and send a pairing message"] --> G["VPS: save token and find chat ID"]
+    E --> H["VPS: install and start systemd service"]
+    G --> H
+    H --> I["Telegram: add website and verify first check"]
 ```
 
-### Prepare the VPS
+Commands below specify where to run them. **PowerShell** means your Windows laptop. **VPS terminal** means the Ubuntu shell you open with SSH. Run one command at a time. Replace values like `YOUR_VPS_IP` with your own values.
 
-1. In your cloud console, create an Ubuntu 24.04 instance. If using Oracle Cloud with a zero-cost budget, check the **Always Free-eligible** shape, home region, and remaining boot-volume allowance before creating it.
-2. Upload your SSH **public key** when creating the instance. If needed, generate a key on your laptop with `ssh-keygen -t ed25519`. Keep the private key on your laptop and use only the `.pub` file in your cloud console.
-3. Sign in from your laptop with `ssh ubuntu@YOUR_VPS_IP`. This assumes the default Ubuntu username and the default SSH key path. Add `-i PATH_TO_PRIVATE_KEY` if you chose a custom path. Tailscale is optional for private administration.
-4. Inside the VPS, install [Node.js 22](https://github.com/nodesource/distributions#installation-instructions-deb) and Git (`sudo apt update && sudo apt install -y git`). Verify with `node --version` and `git --version`.
-5. On GitHub select **Use this template → Create a new repository**. On the VPS run `git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git`, then `cd YOUR_REPO`. If your copy is private, configure GitHub authentication before cloning.
+## 1. Make your own GitHub copy
 
-The VPS runs the bot continuously. Telegram long polling uses outbound internet access. Your laptop can be off once systemd is running.
+1. Open [the Uptime Guardian template](https://github.com/BhavyaAgrawa12/uptime-guardian).
+2. Sign in to GitHub.
+3. Click **Use this template**, then **Create a new repository**.
+4. Under **Owner**, select your account.
+5. Enter `uptime-guardian` as the repository name.
+6. Choose **Public** if you want to clone it without GitHub authentication. For a private copy, [configure GitHub authentication](https://docs.github.com/en/authentication) before cloning on the VPS.
+7. Click **Create repository**.
+8. On your new repo, click **Code → HTTPS** and copy the clone URL.
 
-## Set up Telegram
+## 2. Create a key on Windows
 
-1. Create a bot with [BotFather](https://t.me/BotFather) and save its token privately.
-2. Open your bot's private chat and send a unique setup message.
-3. Use the Telegram Bot API getUpdates method to find that message's numeric chat.id, or use a chat ID you already know and have verified. Keep your token out of shared logs and command history.
+1. Open **Windows PowerShell**.
+2. Run:
 
-## Deploy on Ubuntu
+   ```powershell
+   ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\uptime-guardian"
+   ```
 
-Install Node.js 22 and Git, then clone your copy of this repo. Run the following commands from the checkout.
+3. If it asks to overwrite a key, type **n** to keep the existing key.
+4. For a new key, enter a passphrase twice. Keep the passphrase and private key backed up securely.
+5. Run the following to confirm the public key exists:
+
+   ```powershell
+   Get-Item "$env:USERPROFILE\.ssh\uptime-guardian.pub"
+   ```
+
+The `.pub` file is the one you upload to Oracle. The file without `.pub` stays on your computer and is used for SSH login.
+
+## 3. Prepare Oracle Cloud
+
+1. Sign in to [Oracle Cloud Console](https://cloud.oracle.com/).
+2. Select your tenancy's **home region** from the region menu at the top. Your home region may differ from the one in someone else's guide.
+3. For a zero-cost setup, check [Always Free eligibility](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
+4. Search Oracle Console for **Limits, quotas and usage**.
+5. Open it and click **Edit filters**.
+6. Select **Block Volume** as the service and select your home region as the scope. Choose the root compartment and apply the filters.
+7. Find **Free Tier Volume Quota (GB) in the Region**. Check that **Available** can cover a new default boot volume, approximately **47 GB**. Check existing compute usage too. Always Free compute and storage allowances are shared with resources you already have.
+
+### Create or select a public subnet
+
+If you already have a VCN with a working public subnet, use it. To create one:
+
+1. Open **☰ → Networking → Virtual cloud networks**.
+2. Select your intended compartment, typically **root** for a first setup.
+3. Click **Start VCN Wizard**.
+4. Choose **Create VCN with Internet Connectivity** and start the wizard.
+5. Enter `uptime-guardian-vcn` as the VCN name.
+6. Keep the suggested CIDR ranges if they do not overlap a network you already use.
+7. Click **Next** and review the resources.
+8. Click **Create**. When provisioning completes, click **View virtual cloud network**.
+9. Open **Subnets** and note the name of the **public** subnet.
+10. Open that subnet's route table. Verify there is a route for `0.0.0.0/0` to an **Internet Gateway**.
+11. On the subnet page, open its **Security lists**, then open the attached security list and go to **Ingress rules**.
+12. Find the public IPv4 address of the network your Windows laptop is using. For a restricted SSH rule, click **Add Ingress Rules** and set **Source type** to CIDR, **Source CIDR** to your public IPv4 followed by `/32`, **IP protocol** to TCP, **Source port range** to All, and **Destination port range** to `22`. Keep the rule stateful and save it.
+13. On a dedicated new network, remove any broader SSH rule such as TCP 22 from `0.0.0.0/0` after adding your narrower rule. On a shared subnet, review who relies on the rule before editing it. Retain the egress rules needed for software downloads, Telegram, and website checks.
+
+See [Oracle's VCN wizard guide](https://docs.oracle.com/en-us/iaas/Content/Network/Tasks/quickstartnetworking.htm). If your ISP changes your public IP later, update the SSH source rule or use an already configured private route such as Tailscale.
+
+## 4. Create the Ubuntu VPS
+
+1. In Oracle Console, open **☰ → Compute → Instances**.
+2. Choose the same compartment as your network.
+3. Click **Create instance**.
+4. Set **Name** to `uptime-guardian`.
+5. Under **Placement**, choose an availability domain.
+6. Under **Image and shape**, click **Change image**.
+7. Select **Ubuntu**, then **Canonical Ubuntu 24.04**. Click **Select image**.
+8. Click **Change shape**. Choose **VM.Standard.E2.1.Micro** if it is shown as **Always Free-eligible** and is within your available quota. Select the shape. Keep the default on-demand capacity type. If Oracle reports insufficient capacity, try another available domain that offers that shape or wait for capacity.
+9. Click **Next**. Keep the default security settings for this basic setup.
+10. Click **Next** to open **Networking**.
+11. Select your existing VCN and its **public subnet**.
+12. Turn on **Automatically assign public IPv4 address**.
+13. Under **Add SSH keys**, choose **Upload public key file (.pub)**.
+14. In the Windows file picker, enter `%USERPROFILE%\.ssh\uptime-guardian.pub` and open it.
+15. Click **Next** to open **Storage**.
+16. Keep the default boot volume size and encryption settings. Leave additional volumes empty.
+17. Click **Next** and review the Ubuntu image, shape, subnet, IP, key and storage. **View estimated cost** can show prices before free allowances. Confirm eligibility and remaining quota before submitting.
+18. Click **Create**. Wait until the state changes to **Running**.
+19. Open **Details**, look under **Instance access**, and copy **Public IP address**.
+
+See [Oracle's instance launch documentation](https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/launchinginstance.htm).
+
+## 5. Open the VPS terminal
+
+On **Windows PowerShell**, run this with your VPS public IP:
+
+```powershell
+ssh -o IdentitiesOnly=yes -i "$env:USERPROFILE\.ssh\uptime-guardian" ubuntu@YOUR_VPS_IP
+```
+
+On the first connection, compare the displayed host fingerprint with your instance's SSH host key fingerprint. If unsure, use an [OCI console connection](https://docs.oracle.com/en-us/iaas/Content/Compute/References/serialconsole.htm) to verify it before accepting. Enter the key passphrase if prompted.
+
+In the **VPS terminal** run:
 
 ```bash
+whoami
+hostname
+```
+
+Expected output is `ubuntu` and your instance hostname. A timeout usually means you should check the instance state, public IP and subnet ingress rule. `Permission denied (publickey)` means you should check the username and key pair.
+
+## 6. Install Node.js and download the bot
+
+In the **VPS terminal**, run each command:
+
+```bash
+sudo apt update
+sudo apt install -y curl git
+curl -fsSL https://deb.nodesource.com/setup_22.x -o nodesource_setup.sh
+sudo bash nodesource_setup.sh
+sudo apt install -y nodejs
+node --version
+npm --version
+```
+
+Confirm Node prints `v22.x.x`. Then clone the HTTPS URL copied in step 1:
+
+```bash
+git clone https://github.com/YOUR_USERNAME/uptime-guardian.git
+cd uptime-guardian
 npm ci --omit=dev
+```
+
+Use your actual repo URL and folder name if you chose a different name.
+
+## 7. Create the Telegram bot and get your chat ID
+
+1. In Telegram or [Telegram Web](https://web.telegram.org/), open the verified [@BotFather](https://t.me/BotFather).
+2. Send `/newbot`.
+3. Enter a display name, such as `Uptime Guardian`.
+4. Enter a unique username ending in `bot`.
+5. Copy the **HTTP API token** BotFather sends. Keep it private.
+6. On the VPS, still inside the repo, create the config file and open it:
+
+   ```bash
+   sudo test -e /etc/uptime-guardian.env || sudo install -m 600 .env.example /etc/uptime-guardian.env
+   sudo nano /etc/uptime-guardian.env
+   ```
+
+7. Paste your real token after `BOT_TOKEN=`. Leave `ADMIN_CHAT_ID=` empty and keep `CHECK_INTERVAL_MINUTES=10`.
+8. Press **Ctrl+O**, **Enter**, then **Ctrl+X** to save and exit.
+9. In the VPS terminal, run `openssl rand -hex 8`. Copy the random text it prints.
+10. Open the new bot's **private chat** from BotFather's link. Tap **Start**, then send that random text as a separate message.
+11. In the VPS terminal, paste the whole block below. At the `Pairing message:` prompt, paste the exact text you sent and press **Enter**. The script reads the token from the protected file and prints the matching numeric chat ID.
+
+   ```bash
+   read -r -p "Pairing message: " pairing
+   sudo node --env-file=/etc/uptime-guardian.env --input-type=module - "$pairing" <<'JS'
+   try {
+     const token = process.env.BOT_TOKEN;
+     const response = await fetch('https://api.telegram.org/bot' + token + '/getUpdates', {
+       signal: AbortSignal.timeout(10000),
+     });
+     if (!response.ok) throw new Error('Telegram HTTP ' + response.status);
+     const { result } = await response.json();
+     const ids = new Set(result.filter(({ message }) =>
+       message?.chat?.type === 'private' && message.text === process.argv[2]
+     ).map(({ message }) => message.chat.id));
+     if (ids.size !== 1) throw new Error('Expected exactly one matching private chat. Send a fresh pairing message and retry.');
+     console.log([...ids][0]);
+   } catch (error) {
+     console.error(error.message);
+     process.exitCode = 1;
+   }
+   JS
+   ```
+
+12. Run `sudo nano /etc/uptime-guardian.env` again. Paste the number after `ADMIN_CHAT_ID=`.
+13. Save with **Ctrl+O → Enter → Ctrl+X**. A Telegram HTTP 401 during pairing means you should recheck the token. HTTP 409 can mean another process is polling the same bot or a webhook is configured. Do the pairing with this service stopped.
+
+## 8. Install and start the service
+
+From the repo folder in the **VPS terminal**:
+
+```bash
 getent passwd uptimeguardian >/dev/null || sudo useradd --system --no-create-home --shell /usr/sbin/nologin uptimeguardian
 sudo mkdir -p /opt/uptime-guardian
 sudo cp -R index.js package.json package-lock.json node_modules /opt/uptime-guardian/
 sudo install -m 644 uptime-guardian.service /etc/systemd/system/uptime-guardian.service
-sudo test -e /etc/uptime-guardian.env || sudo install -m 600 .env.example /etc/uptime-guardian.env
-sudoedit /etc/uptime-guardian.env
-```
-
-Fill in BOT_TOKEN and ADMIN_CHAT_ID, then run:
-
-```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now uptime-guardian
-systemctl status uptime-guardian
+systemctl is-active uptime-guardian
+systemctl is-enabled uptime-guardian
 ```
 
-In Telegram, try /start, then /add Example | https://example.com and /check. Use /help for commands and /manage for management buttons. The bot checks every ten minutes by default. Its SQLite database lives under /var/lib/uptime-guardian. Telegram long polling requires outbound internet access.
+The last two commands should print `active` and `enabled`. If not, inspect the service logs:
 
-Keep the environment file and database outside the Git checkout.
+```bash
+sudo journalctl -u uptime-guardian -n 30 --no-pager
+```
+
+## 9. Test in Telegram
+
+1. In your bot's private chat send `/start`. Confirm the menu appears.
+2. Send `/add My Website | https://example.com`, replacing the name and URL with your website.
+3. Send `/check` and confirm a status appears. Verify a working website reports `UP`.
+4. Send `/status` to confirm your site is listed. Use `/help` for commands and `/manage` for management buttons.
+5. To test alerts, use a test website you control. Verify it reports `UP`, temporarily make it return an HTTP error, and send `/check`. Confirm one DOWN alert. Restore the site, send `/check` again, and confirm one UP alert.
+
+Automatic checks run every ten minutes by default. The bot uses outbound Telegram long polling. You do not need to open a public inbound bot port. SQLite data lives in `/var/lib/uptime-guardian` and survives service restarts. Back up the database and keep your token and SSH private key outside Git.
+
+For optional private administration, [install Tailscale on the VPS](https://tailscale.com/docs/install/linux), join the same tailnet on your laptop, and verify SSH over the VPS's Tailscale IP before changing the public SSH rule.
