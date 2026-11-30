@@ -2,6 +2,32 @@
 
 Self-hosted Telegram bot for website uptime checks and status-change alerts. Runs on Ubuntu with Node.js 22 and stores history locally in SQLite.
 
+## From GitHub template to a live bot
+
+```mermaid
+flowchart TD
+    A[Use this template on GitHub] --> B[Create an Ubuntu VPS and add your SSH public key]
+    B --> C[SSH into the VPS and install Node.js 22 and Git]
+    C --> D[Clone your repo and install dependencies]
+    E[Create a Telegram bot with BotFather] --> F[Get bot token and private chat ID]
+    D --> G[Configure the service on the VPS]
+    F --> G
+    G --> H[Start systemd service and enable at boot]
+    H --> I[Send /start, /add and /check in Telegram]
+    I --> J[VPS checks websites every 10 minutes]
+    J --> K[Telegram alert when status changes]
+```
+
+### Prepare the VPS
+
+1. In your cloud console, create an Ubuntu 24.04 instance. If using Oracle Cloud with a zero-cost budget, check the **Always Free-eligible** shape, home region, and remaining boot-volume allowance before creating it.
+2. Upload your SSH **public key** when creating the instance. If needed, generate a key on your laptop with `ssh-keygen -t ed25519`. Keep the private key on your laptop and use only the `.pub` file in your cloud console.
+3. Sign in from your laptop with `ssh ubuntu@YOUR_VPS_IP`. This assumes the default Ubuntu username and the default SSH key path. Add `-i PATH_TO_PRIVATE_KEY` if you chose a custom path. Tailscale is optional for private administration.
+4. Inside the VPS, install [Node.js 22](https://github.com/nodesource/distributions#installation-instructions-deb) and Git (`sudo apt update && sudo apt install -y git`). Verify with `node --version` and `git --version`.
+5. On GitHub select **Use this template → Create a new repository**. On the VPS run `git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git`, then `cd YOUR_REPO`. If your copy is private, configure GitHub authentication before cloning.
+
+The VPS runs the bot continuously. Telegram long polling uses outbound internet access. Your laptop can be off once systemd is running.
+
 ## Set up Telegram
 
 1. Create a bot with [BotFather](https://t.me/BotFather) and save its token privately.
